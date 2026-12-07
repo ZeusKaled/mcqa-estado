@@ -1,0 +1,85 @@
+name: Licencia (firmar con clave B)
+
+# Formulario para habilitar / renovar / quitar el tiempo de una copia, firmado con la
+# clave B (secreto MCQA_SIGN_KEY_B). Se ejecuta a mano desde la pestana "Actions" ->
+# "Run workflow", incluso desde el movil y con tu PC apagada. Solo los colaboradores
+# con permiso de escritura pueden lanzarlo.
+
+on:
+  workflow_dispatch:
+    inputs:
+      accion:
+        description: "Que hacer"
+        required: true
+        default: set
+        type: choice
+        options: [set, quitar, gracia]
+      serial:
+        description: "Serial de la PC (para set / quitar)"
+        required: false
+        type: string
+      dias:
+        description: "Dias de validez desde hoy (para set, si no usas 'hasta')"
+        required: false
+        type: string
+      hasta:
+        description: "Caducidad fija AAAA-MM-DD o 'AAAA-MM-DD HH:MM' (para set)"
+        required: false
+        type: string
+      tz:
+        description: "Zona horaria de 'hasta' (Bolivia = -4)"
+        required: false
+        default: "-4"
+        type: string
+      gracia_horas:
+        description: "Horas sin internet permitidas (0 = exige internet siempre; vacio = no cambiar)"
+        required: false
+        type: string
+
+permissions:
+  contents: write          # para hacer commit de licencias.json
+
+concurrency:
+  group: firmar-licencia   # evita dos ejecuciones pisandose el archivo
+  cancel-in-progress: false
+
+jobs:
+  firmar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repo
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencia de firma
+        run: pip install "cryptography>=42"
+
+      - name: Firmar licencias.json
+        env:
+          MCQA_SIGN_KEY_B: ${{ secrets.MCQA_SIGN_KEY_B }}
+        run: |
+          set -e
+          ARGS="${{ github.event.inputs.accion }}"
+          if [ -n "${{ github.event.inputs.serial }}" ]; then ARGS="$ARGS --serial '${{ github.event.inputs.serial }}'"; fi
+          if [ -n "${{ github.event.inputs.dias }}" ]; then ARGS="$ARGS --dias '${{ github.event.inputs.dias }}'"; fi
+          if [ -n "${{ github.event.inputs.hasta }}" ]; then ARGS="$ARGS --hasta '${{ github.event.inputs.hasta }}'"; fi
+          if [ -n "${{ github.event.inputs.tz }}" ]; then ARGS="$ARGS --tz '${{ github.event.inputs.tz }}'"; fi
+          if [ -n "${{ github.event.inputs.gracia_horas }}" ]; then ARGS="$ARGS --gracia-horas '${{ github.event.inputs.gracia_horas }}'"; fi
+          echo "Ejecutando: python firmar_ci.py $ARGS"
+          eval python firmar_ci.py $ARGS
+
+      - name: Publicar (commit + push)
+        run: |
+          git config user.name  "mcqa-licencias"
+          git config user.email "licencias@users.noreply.github.com"
+          git add licencias.json
+          if git diff --cached --quiet; then
+            echo "Sin cambios en licencias.json."
+          else
+            git commit -m "licencia: ${{ github.event.inputs.accion }} ${{ github.event.inputs.serial }}"
+            git push
+          fi
